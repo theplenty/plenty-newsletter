@@ -562,7 +562,8 @@ def fluid_gutters(body):
 # a <style> block: Outlook's font and spacing fixes are repeated inline instead.
 # The service appends its own unsubscribe line, so ours is dropped.
 MSO_KO = " mso-ascii-font-family:Batang; mso-fareast-font-family:Batang; mso-hansi-font-family:Batang; text-autospace:none; mso-line-height-rule:exactly;"
-MSO_EN = " mso-ascii-font-family:Georgia; mso-hansi-font-family:Georgia; text-autospace:none; mso-line-height-rule:exactly;"
+# lining figures: Georgia's default old-style digits make "010" read as "o1o"
+MSO_EN = " font-variant-numeric:lining-nums; font-feature-settings:'lnum'; mso-ascii-font-family:Georgia; mso-hansi-font-family:Georgia; text-autospace:none; mso-line-height-rule:exactly;"
 UNSUB_LINE = re.compile(r"<br />수신을 원하지 않으시면 .*?보내 주세요\.", re.S)
 BTN_TD = re.compile(r'(<td class="btn-td"[^>]*?style=")')
 
@@ -593,6 +594,7 @@ def balsong_fragment(body):
     for tag in ("h1", "h2"):
         assert "<%s " % tag in frag, tag
         frag = frag.replace("<%s " % tag, "<p ").replace("</%s>" % tag, "</p>")
+    frag = re.sub(r' class="[^"]*"', "", frag)   # no <style> block, so classes do nothing
     frag = re.sub(r"\n\s+", "\n", frag)          # indentation is dead weight in a pasted mail
     for bad in ("<style", "<title", "<head", "<body", "<html", "@import", "@media", "<h1", "<h2", "</h1", "</h2"):
         assert bad not in frag, bad
