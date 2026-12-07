@@ -588,8 +588,13 @@ def balsong_fragment(body):
     ):
         assert old in frag, old
         frag = frag.replace(old, new)
+    # balsong's preview page styles bare h1/h2 itself (float, icon background), which throws the
+    # headings sideways. A webmail could do the same, so headings travel as plain paragraphs.
+    for tag in ("h1", "h2"):
+        assert "<%s " % tag in frag, tag
+        frag = frag.replace("<%s " % tag, "<p ").replace("</%s>" % tag, "</p>")
     frag = re.sub(r"\n\s+", "\n", frag)          # indentation is dead weight in a pasted mail
-    for bad in ("<style", "<title", "<head", "<body", "<html", "@import", "@media"):
+    for bad in ("<style", "<title", "<head", "<body", "<html", "@import", "@media", "<h1", "<h2", "</h1", "</h2"):
         assert bad not in frag, bad
     return frag
 
@@ -634,9 +639,14 @@ def build():
     frag = balsong_fragment(body)
     with io.open(os.path.join(ISSUE, "balsong.html"), "w", encoding="utf-8", newline="\n") as f:
         f.write(frag)
-    # how a webmail shows it: no <style>, no reset, the mail dropped inside someone else's page
+    # how balsong's preview shows it: no <style> of ours, dropped inside a page whose own
+    # stylesheet (copied here from balsong's Style.css) restyles bare tags
     shell = ('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-             '</head><body style="font-family:sans-serif;"><div>%s</div><p>본 메일은 … (발송닷컴이 붙이는 수신거부 문구 자리)</p></body></html>')
+             "<style>* { font-family:'Malgun Gothic',Gulim,Dotum; list-style-type:none; margin:0; padding:0; color:#2D2D2D; }"
+             " a:visited, a:link, a:hover { text-decoration:none; color:#2D2D2D; } img { border:0; }"
+             " h1 { float:left; font-size:32px; padding-bottom:30px; font-weight:bold; }"
+             " h2 { float:right; font-size:15px; background:red; padding-left:5px; }</style>"
+             '</head><body><div>%s</div><p>본 메일은 … (발송닷컴이 붙이는 수신거부 문구 자리)</p></body></html>')
     with io.open(os.path.join(ISSUE, "_balsong_test.html"), "w", encoding="utf-8", newline="\n") as f:
         f.write(shell % frag.replace(BASE, ""))
     print("built", ISSUE, len(body.encode("utf-8")) // 1024, "KB", "| balsong", len(frag.encode("utf-8")) // 1024, "KB")
