@@ -115,13 +115,18 @@ def cell(inner, pad="0 12px 0 12px", align="left"):
 
 
 def hybrid(items, col_w):
-    """Columns that sit side by side when there is room and stack when there is not."""
-    out = ['<!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" width="%d"><tr><![endif]-->' % (col_w * len(items))]
+    """Columns that sit side by side when there is room and stack when there is not.
+
+    One real table row whose cells are display:inline-block. Outlook (Word engine) ignores the
+    display and lays out an ordinary row; browsers and mail apps wrap the cells like words.
+    No conditional comments: the sending service (balsong) deletes them, and the old
+    inline-block <div>s then fell into a single column in Outlook.
+    """
+    total = col_w * len(items)
+    out = ['%s align="center" width="%d" style="width:100%%; max-width:%dpx; margin:0 auto; font-size:0; text-align:center;"><tr>' % (T, total, total)]
     for item in items:
-        out.append('<!--[if mso]><td width="%d" valign="top"><![endif]-->' % col_w)
-        out.append('<div class="colx" style="display:inline-block; width:100%%; max-width:%dpx; vertical-align:top;">%s</div>' % (col_w, item))
-        out.append("<!--[if mso]></td><![endif]-->")
-    out.append("<!--[if mso]></tr></table><![endif]-->")
+        out.append('<td class="colx" width="%d" valign="top" style="display:inline-block; width:%dpx; max-width:100%%; padding:0; vertical-align:top;">%s</td>' % (col_w, col_w, item))
+    out.append("</tr></table>")
     return "".join(out)
 
 
@@ -490,7 +495,7 @@ HEAD = """<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http:/
       .pxh { padding-left: 12px !important; padding-right: 12px !important; }
       .px-s { padding-left: 12px !important; padding-right: 12px !important; }
       .card { padding-left: 18px !important; padding-right: 18px !important; }
-      .colx { max-width: 100% !important; }
+      .colx { width: 100% !important; max-width: 100% !important; }
       .f-sp { padding-bottom: 24px !important; }
       .fluid { width: 100% !important; max-width: 100% !important; height: auto !important; }
       .h1 { font-size: 28px !important; line-height: 42px !important; }
@@ -549,10 +554,30 @@ def fluid_gutters(body):
         open_mso = ('<!--[if mso]><table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0"><tr>%s<td align="%s"><![endif]-->' % (ghost, align))
         close_mso = "<!--[if mso]></td>%s</tr></table><![endif]-->" % ghost
         pct = GUTTER[side]
-        style = "padding-top:%s; padding-bottom:%s; padding-left:%s; padding-right:%s;" % (top, bottom, pct, pct)
+        # mso-padding-alt: Word resolves % padding against something other than the cell
+        # (5% came out as 44px), which widened the whole mail to 664px in Outlook
+        style = "padding-top:%s; padding-bottom:%s; padding-left:%s; padding-right:%s; mso-padding-alt:%s %spx %s %spx;" % (
+            top, bottom, pct, pct, top, side, bottom, side)
         return head + style + rest + open_mso + inner + close_mso + tail
     out, n = ROW.subn(fix, body)
     assert n >= 20, n
+    return out
+
+
+IMG_TAG = re.compile(r'(<img [^>]*?src="%simages/([^"]+)" width="(\d+)")' % re.escape(BASE))
+
+
+def image_heights(body):
+    """Give every image a height attribute. Word (Outlook) given only a width can keep the
+    file's own pixel height and stretch the picture; browsers still follow height:auto."""
+    from PIL import Image
+
+    def fix(m):
+        with Image.open(os.path.join(ISSUE, "images", m.group(2))) as im:
+            w, h = im.size
+        return '%s height="%d"' % (m.group(1), round(h * int(m.group(3)) / float(w)))
+    out, n = IMG_TAG.subn(fix, body)
+    assert n == body.count("<img "), (n, body.count("<img "))
     return out
 
 
@@ -563,9 +588,12 @@ def fluid_gutters(body):
 # The service appends its own unsubscribe line, so ours is dropped.
 MSO_KO = " mso-ascii-font-family:Batang; mso-fareast-font-family:Batang; mso-hansi-font-family:Batang; text-autospace:none; mso-line-height-rule:exactly;"
 # lining figures: Georgia's default old-style digits make "010" read as "o1o"
-MSO_EN = " font-variant-numeric:lining-nums; font-feature-settings:'lnum'; mso-ascii-font-family:Georgia; mso-hansi-font-family:Georgia; text-autospace:none; mso-line-height-rule:exactly;"
+# Outlook (Word) knows no lining-nums, so there it gets Palatino Linotype — on every Windows,
+# and its digits are lining by default.
+MSO_EN = " font-variant-numeric:lining-nums; font-feature-settings:'lnum'; mso-ascii-font-family:'Palatino Linotype'; mso-hansi-font-family:'Palatino Linotype'; text-autospace:none; mso-line-height-rule:exactly;"
 UNSUB_LINE = re.compile(r"<br />수신을 원하지 않으시면 .*?보내 주세요\.", re.S)
 BTN_TD = re.compile(r'(<td class="btn-td"[^>]*?style=")')
+MSO_COMMENT = re.compile(r"<!--\[if mso\]>.*?<!\[endif\]-->", re.S)
 
 
 def balsong_fragment(body):
@@ -595,6 +623,9 @@ def balsong_fragment(body):
         assert "<%s " % tag in frag, tag
         frag = frag.replace("<%s " % tag, "<p ").replace("</%s>" % tag, "</p>")
     frag = re.sub(r' class="[^"]*"', "", frag)   # no <style> block, so classes do nothing
+    # balsong deletes conditional comments on the way out, so ship (and test) without them
+    frag = MSO_COMMENT.sub("", frag)
+    assert "<!--" not in frag
     frag = re.sub(r"\n\s+", "\n", frag)          # indentation is dead weight in a pasted mail
     for bad in ("<style", "<title", "<head", "<body", "<html", "@import", "@media", "<h1", "<h2", "</h1", "</h2"):
         assert bad not in frag, bad
@@ -631,6 +662,7 @@ def build():
     left = [tok for tok in ("{EN}", "{KO}", "{T}", "{G}", "{HAIR}", "{IVORY}") if tok in body]
     assert not left, left
     body = fluid_gutters(body)
+    body = image_heights(body)
     # Korean wraps at word boundaries instead of mid-word
     ko_decl = "font-family:%s;" % KO
     body = body.replace(ko_decl, ko_decl + " word-break:keep-all;")
