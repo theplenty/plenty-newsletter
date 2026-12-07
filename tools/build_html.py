@@ -20,7 +20,7 @@ BASE = "https://theplenty.github.io/plenty-newsletter/%s/" % ISSUE
 
 # ── typography ────────────────────────────────────────────────────────────
 EN = "'Cormorant','Cormorant Garamond',Georgia,'Times New Roman',serif"
-KO = "'Nanum Myeongjo','NanumMyeongjo','나눔명조','Batang','바탕',Georgia,serif"
+KO = "'Nanum Myeongjo','NanumMyeongjo','나눔명조','AppleMyungjo','Batang','바탕',Georgia,serif"
 
 # ── palette ───────────────────────────────────────────────────────────────
 G = "#0e3b2c"       # key colour: deep green
@@ -556,6 +556,44 @@ def fluid_gutters(body):
     return out
 
 
+# ── balsong.com (발송닷컴) paste version ───────────────────────────────────
+# Its editor deletes the <title>/<style> tags but leaves their text, which then shows up as
+# stray words above the mail. So this version is the body only, with nothing that depends on
+# a <style> block: Outlook's font and spacing fixes are repeated inline instead.
+# The service appends its own unsubscribe line, so ours is dropped.
+MSO_KO = " mso-ascii-font-family:Batang; mso-fareast-font-family:Batang; mso-hansi-font-family:Batang; text-autospace:none; mso-line-height-rule:exactly;"
+MSO_EN = " mso-ascii-font-family:Georgia; mso-hansi-font-family:Georgia; text-autospace:none; mso-line-height-rule:exactly;"
+UNSUB_LINE = re.compile(r"<br />수신을 원하지 않으시면 .*?보내 주세요\.", re.S)
+BTN_TD = re.compile(r'(<td class="btn-td"[^>]*?style=")')
+
+
+def balsong_fragment(body):
+    start = body.index('<div style="display:none;')
+    end = body.index("</body>")
+    frag = body[start:end].strip() + "\n"
+    frag, n = UNSUB_LINE.subn("", frag)
+    assert n == 1, n
+    ko_decl = "font-family:%s; word-break:keep-all;" % KO
+    en_decl = "font-family:%s;" % EN
+    assert ko_decl in frag and en_decl in frag
+    frag = frag.replace(ko_decl, ko_decl + MSO_KO).replace(en_decl, en_decl + MSO_EN)
+    frag, n = BTN_TD.subn(lambda m: m.group(1) + "mso-padding-alt:15px 6px; ", frag)
+    assert n >= 5, n
+    # Without the <style> block there are no web fonts and no phone-size rules, so every reader
+    # gets the wider fallback faces at the desktop sizes: trim the few sizes that then run tight.
+    for old, new in (
+        ("font-size:25px; line-height:38px;", "font-size:23px; line-height:36px;"),      # section headings
+        ("font-size:20px; letter-spacing:1px;", "font-size:18px; letter-spacing:1px;"),      # contact card: phone
+        ("font-size:20px; letter-spacing:0.5px;", "font-size:18px; letter-spacing:0.5px;"),  # contact card: mail
+    ):
+        assert old in frag, old
+        frag = frag.replace(old, new)
+    frag = re.sub(r"\n\s+", "\n", frag)          # indentation is dead weight in a pasted mail
+    for bad in ("<style", "<title", "<head", "<body", "<html", "@import", "@media"):
+        assert bad not in frag, bad
+    return frag
+
+
 def build():
     body = (
         HEAD + top_strip() + masthead() + hero() + space() + features() + dining() + stories() + video()
@@ -593,7 +631,15 @@ def build():
         f.write(body)
     with io.open(os.path.join(ISSUE, "_preview.html"), "w", encoding="utf-8", newline="\n") as f:
         f.write(body.replace(BASE, ""))
-    print("built", ISSUE, len(body.encode("utf-8")) // 1024, "KB")
+    frag = balsong_fragment(body)
+    with io.open(os.path.join(ISSUE, "balsong.html"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(frag)
+    # how a webmail shows it: no <style>, no reset, the mail dropped inside someone else's page
+    shell = ('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+             '</head><body style="font-family:sans-serif;"><div>%s</div><p>본 메일은 … (발송닷컴이 붙이는 수신거부 문구 자리)</p></body></html>')
+    with io.open(os.path.join(ISSUE, "_balsong_test.html"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(shell % frag.replace(BASE, ""))
+    print("built", ISSUE, len(body.encode("utf-8")) // 1024, "KB", "| balsong", len(frag.encode("utf-8")) // 1024, "KB")
 
 
 build()
